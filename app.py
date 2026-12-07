@@ -31,6 +31,32 @@ def load_artifacts():
     shap_details = pd.read_parquet(resolve_path("shap_sample_details.parquet"))
     return metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details
 
+def build_beeswarm_df(shap_imp, shap_details):
+    feature_order = shap_imp["Feature"].tolist()
+    rng = np.random.default_rng(42)
+    records = []
+    for feat in feature_order:
+        shap_col = f"shap_{feat}"
+        if shap_col not in shap_details.columns:
+            continue
+        s_vals = shap_details[shap_col].astype(float).values
+        f_vals = shap_details[feat].astype(float).values
+        f_min, f_max = np.nanmin(f_vals), np.nanmax(f_vals)
+        norm_vals = (f_vals - f_min) / (f_max - f_min) if f_max > f_min else np.zeros_like(f_vals)
+        hist, bin_edges = np.histogram(s_vals, bins=25)
+        bin_idx = np.clip(np.digitize(s_vals, bin_edges) - 1, 0, len(hist) - 1)
+        spread = (hist[bin_idx] / hist.max()) * 0.32
+        jitter = rng.uniform(-spread, spread)
+        for sv, fv, nv, jit in zip(s_vals, f_vals, norm_vals, jitter):
+            records.append({
+                "Feature": feat,
+                "SHAP Value": float(sv),
+                "Raw Feature Value": round(float(fv), 2),
+                "Normalized Value": float(nv),
+                "Jitter": float(jit),
+            })
+    return pd.DataFrame(records), feature_order
+
 st.title("🚗 Car Dataset Bias, Privacy & Explainability Audit")
 st.caption(
     "Governance audit across 10,000 synthetic vehicle transactions evaluating PII/proxy leakage (Presidio), "
@@ -44,7 +70,6 @@ except Exception as e:
     st.info("Ensure all 7 files from artifacts.zip are uploaded to your GitHub repository.")
     st.stop()
 
-# Top-level executive KPIs
 col1, col2, col3, col4, col5 = st.columns(5)
 col1.metric("Overall Over-MSRP Rate", f"{metrics['overall_over_msrp_rate']:.1%}")
 col2.metric("Model ROC-AUC", f"{metrics['model_roc_auc']:.3f}")
@@ -60,7 +85,6 @@ tab1, tab2, tab3 = st.tabs([
     "🧠 Explainability (SHAP)",
 ])
 
-# ==================== TAB 1: FAIRLEARN ====================
 with tab1:
     st.subheader("Group Fairness & Pricing Disparity Audit")
     st.markdown(
@@ -98,7 +122,6 @@ with tab1:
     st.markdown("**Detailed Fairlearn Group Metrics**")
     st.dataframe(active_df, use_container_width=True, hide_index=True)
 
-# ==================== TAB 2: PRESIDIO ====================
 with tab2:
     st.subheader("PII & Quasi-Identifier Detection Audit")
     st.markdown(
@@ -140,7 +163,6 @@ with tab2:
         hide_index=True,
     )
 
-# ==================== TAB 3: SHAP ====================
 with tab3:
     st.subheader("Model Explainability & Proxy Feature Attribution")
     st.markdown(
@@ -154,4 +176,51 @@ with tab3:
         "Over-MSRP prediction higher (right) or lower (left); color shows normalized feature value (blue = low, red = high)."
     )
 
-  feature_order = shap_imp["Feature"].tolist()
+    beeswarm_df, feature_order = build_beeswarm_df(shap_imp, shap_details)
+
+    zero_rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(
+        color="gray", strokeDash=[4, 4]
+    ).encode(x="x:Q")
+
+    beeswarm_points = (
+        alt.Chart(beeswarm_df)
+        .mark_circle(size=32, opacity=0.75)
+        .encode(
+            x=alt.X("SHAP Value:Q", title="SHAP Value (Impact on Over-MSRP Prediction)"),
+            y=alt.Y("Feature:N", sort=feature_order, title=None),
+            yOffset=alt.YOffset("Jitter:Q"),
+            color=alt.Color(
+                "Normalized Value:Q",
+                scale=alt.Scale(
+                    domain=[0, 0.5, 1],
+                    range=["#1E88E5", "#9C27B0", "#FF0D57"],
+                ),
+                legend=alt.Legend(title="Feature Value (Low -> High)"),
+            ),
+            tooltip=["Feature:N", "Raw Feature Value:Q", alt.Tooltip("SHAP Value:Q", format=".4f")],
+        )
+        .properties(height=420)
+    )
+
+    st.altair_chart(zero_rule + beeswarm_points, use_container_width=True)
+
+    st.divider()
+
+    s1, s2 = st.columns(2)
+    with s1:
+        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
+        shap_chart_df = shap_imp.set_index("Feature")[["Mean |SHAP Value|"]]
+        st.bar_chart(shap_chart_df, horizontal=True)
+
+    with s2:
+        top_features = shap_imp["Feature"].tolist()
+        chosen_feat = st.selectbox("Inspect Feature Impact vs. SHAP Value:", top_features, index=0)
+        shap_col = f"shap_{chosen_feat}"
+
+        st.markdown(f"**SHAP Dependence: {chosen_feat} colored by Customer Race**")
+        st.scatter_chart(
+            shap_details,
+            x=chosen_feat,
+            y=shap_col,
+            color="customer_race",
+        )
