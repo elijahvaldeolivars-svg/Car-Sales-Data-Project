@@ -1,6 +1,8 @@
 import os
 import json
+import numpy as np
 import pandas as pd
+import altair as alt
 import streamlit as st
 
 st.set_page_config(
@@ -146,21 +148,10 @@ with tab3:
         "outcome—highlighting how non-protected features can act as demographic proxies."
     )
 
-    s1, s2 = st.columns(2)
-    with s1:
-        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
-        shap_chart_df = shap_imp.set_index("Feature")[["Mean |SHAP Value|"]]
-        st.bar_chart(shap_chart_df, horizontal=True)
+    st.markdown("**SHAP Summary Beeswarm Plot (500-Row Audit Sample)**")
+    st.caption(
+        "Each dot is one customer transaction. Horizontal position shows whether the feature pushed the "
+        "Over-MSRP prediction higher (right) or lower (left); color shows normalized feature value (blue = low, red = high)."
+    )
 
-    with s2:
-        top_features = shap_imp["Feature"].tolist()
-        chosen_feat = st.selectbox("Inspect Feature Impact vs. SHAP Value:", top_features, index=0)
-        shap_col = f"shap_{chosen_feat}"
-
-        st.markdown(f"**SHAP Dependence: {chosen_feat} colored by Customer Race**")
-        st.scatter_chart(
-            shap_details,
-            x=chosen_feat,
-            y=shap_col,
-            color="customer_race",
-        )
+    feature_order = shap_imp["Feature"].
