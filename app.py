@@ -154,4 +154,4 @@ with tab3:
         "Over-MSRP prediction higher (right) or lower (left); color shows normalized feature value (blue = low, red = high)."
     )
 
-    feature_order = shap_imp["Feature"].
+  feature_order = shap_imp["Feature"].tolist()
