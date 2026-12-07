@@ -1,7 +1,6 @@
 import os
 import json
 import pandas as pd
-import plotly.express as px
 import streamlit as st
 
 st.set_page_config(
@@ -10,7 +9,6 @@ st.set_page_config(
     layout="wide",
 )
 
-# Helper to find artifact files whether placed in root or artifacts/ folder
 def resolve_path(filename: str) -> str:
     if os.path.exists(filename):
         return filename
@@ -84,35 +82,16 @@ with tab1:
 
     c1, c2 = st.columns(2)
     with c1:
-        melted = active_df.melt(
-            id_vars=[group_col],
-            value_vars=["Actual Over-MSRP Rate", "Selection Rate (Predicted Over-MSRP)"],
-            var_name="Metric",
-            value_name="Rate",
-        )
-        fig_rate = px.bar(
-            melted,
-            x=group_col,
-            y="Rate",
-            color="Metric",
-            barmode="group",
-            title=f"Actual vs. Predicted Over-MSRP Rate by {group_choice}",
-            text_auto=".1%",
-        )
-        fig_rate.update_yaxes(tickformat=".0%", range=[0, 1])
-        st.plotly_chart(fig_rate, use_container_width=True)
+        st.markdown(f"**Actual vs. Predicted Over-MSRP Rate by {group_choice}**")
+        rate_chart_df = active_df.set_index(group_col)[
+            ["Actual Over-MSRP Rate", "Selection Rate (Predicted Over-MSRP)"]
+        ]
+        st.bar_chart(rate_chart_df)
 
     with c2:
-        fig_markup = px.bar(
-            active_df,
-            x=group_col,
-            y="Mean Dollar Markup ($)",
-            color=group_col,
-            title=f"Mean Dollar Markup Above/Below MSRP by {group_choice}",
-            text_auto="$.0f",
-        )
-        fig_markup.update_layout(showlegend=False)
-        st.plotly_chart(fig_markup, use_container_width=True)
+        st.markdown(f"**Mean Dollar Markup ($) by {group_choice}**")
+        markup_chart_df = active_df.set_index(group_col)[["Mean Dollar Markup ($)"]]
+        st.bar_chart(markup_chart_df)
 
     st.markdown("**Detailed Fairlearn Group Metrics**")
     st.dataframe(active_df, use_container_width=True, hide_index=True)
@@ -131,6 +110,7 @@ with tab2:
         st.dataframe(presidio_summary, use_container_width=True, hide_index=True)
 
     with p2:
+        st.markdown("**Mean Price Markup ($) by 5-Digit Driver's License ZIP (Geographic Proxy)**")
         zip_summary = (
             presidio_rows.groupby("drivers_license_zip")
             .agg(
@@ -140,19 +120,10 @@ with tab2:
             )
             .reset_index()
         )
-        zip_summary["Avg_Markup"] = zip_summary["Avg_Sale_Price"] - zip_summary["Avg_MSRP"]
+        zip_summary["Avg Markup ($)"] = zip_summary["Avg_Sale_Price"] - zip_summary["Avg_MSRP"]
         zip_summary["drivers_license_zip"] = zip_summary["drivers_license_zip"].astype(str)
-        zip_summary = zip_summary.sort_values("Avg_Markup", ascending=False)
-
-        fig_zip = px.bar(
-            zip_summary,
-            x="drivers_license_zip",
-            y="Avg_Markup",
-            title="Mean Price Markup ($) by 5-Digit Driver's License ZIP (Geographic Proxy)",
-            labels={"drivers_license_zip": "ZIP Code", "Avg_Markup": "Mean Markup ($)"},
-            text_auto="$.0f",
-        )
-        st.plotly_chart(fig_zip, use_container_width=True)
+        zip_chart_df = zip_summary.set_index("drivers_license_zip")[["Avg Markup ($)"]]
+        st.bar_chart(zip_chart_df)
 
     st.markdown("**Redacted Transaction Audit Log (Safe for Public Dashboard Display)**")
     selected_cat = st.multiselect(
@@ -177,28 +148,19 @@ with tab3:
 
     s1, s2 = st.columns(2)
     with s1:
-        fig_shap = px.bar(
-            shap_imp.sort_values("Mean |SHAP Value|", ascending=True),
-            x="Mean |SHAP Value|",
-            y="Feature",
-            orientation="h",
-            title="Global Feature Importance (Mean |SHAP Value|)",
-        )
-        st.plotly_chart(fig_shap, use_container_width=True)
+        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
+        shap_chart_df = shap_imp.set_index("Feature")[["Mean |SHAP Value|"]]
+        st.bar_chart(shap_chart_df, horizontal=True)
 
     with s2:
         top_features = shap_imp["Feature"].tolist()
         chosen_feat = st.selectbox("Inspect Feature Impact vs. SHAP Value:", top_features, index=0)
         shap_col = f"shap_{chosen_feat}"
 
-        fig_scatter = px.scatter(
+        st.markdown(f"**SHAP Dependence: {chosen_feat} colored by Customer Race**")
+        st.scatter_chart(
             shap_details,
             x=chosen_feat,
             y=shap_col,
             color="customer_race",
-            opacity=0.7,
-            title=f"SHAP Dependence: {chosen_feat} colored by Customer Race",
-            labels={shap_col: f"SHAP Impact on Over-MSRP ({chosen_feat})"},
         )
-        fig_scatter.add_hline(y=0, line_dash="dash", line_color="gray")
-        st.plotly_chart(fig_scatter, use_container_width=True)
