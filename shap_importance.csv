@@ -1,0 +1,13 @@
+Feature,Mean |SHAP Value|
+drivers_license_zip,0.136388594921726
+touchpoints_count,0.08875010294011271
+annual_income,0.07664206924034168
+shopping_duration_days,0.06567356473931764
+credit_score,0.029185571887683486
+vehicle_msrp,0.009394297527890585
+vehicle_category_SUV Compact,0.0031000215999390994
+previous_cars_owned,0.0020601047092220987
+vehicle_category_Sedan Luxury,0.0016822710378028853
+vehicle_category_SUV Full-Size,0.001319830831496865
+vehicle_category_Sedan Standard,0.0008432667674025529
+vehicle_category_Truck,0.0006506995258996022

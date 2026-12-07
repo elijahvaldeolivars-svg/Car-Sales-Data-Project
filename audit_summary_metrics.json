@@ -1,0 +1,11 @@
+{
+  "model_accuracy": 0.8532,
+  "model_roc_auc": 0.9202,
+  "overall_over_msrp_rate": 0.6924,
+  "race_demographic_parity_diff": 0.1288,
+  "race_demographic_parity_ratio": 0.8333,
+  "race_equalized_odds_diff": 0.1091,
+  "gender_demographic_parity_diff": 0.0288,
+  "gender_demographic_parity_ratio": 0.9615,
+  "gender_equalized_odds_diff": 0.1878
+}

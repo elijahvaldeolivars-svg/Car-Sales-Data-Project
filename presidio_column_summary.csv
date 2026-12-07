@@ -1,0 +1,7 @@
+Column,Flagged Rate (Sample),Detected Presidio Entities
+sale_id,100%,"DATE_TIME, LOCATION, NRP, PERSON, SALE_RECORD_ID, US_DRIVER_LICENSE"
+sale_datetime,100%,DATE_TIME
+customer_race,26%,NRP
+customer_gender,0%,None
+drivers_license_zip,100%,"DATE_TIME, US_ZIP_CODE"
+vehicle_category,10%,PERSON
