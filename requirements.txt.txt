@@ -3,3 +3,8 @@ pandas
 numpy
 plotly
 pyarrow
+streamlit
+pandas
+numpy
+plotly
+pyarrow
