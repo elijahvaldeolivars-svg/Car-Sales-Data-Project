@@ -333,7 +333,9 @@ with tab2:
         )
         m4.metric(
             "Model Accuracy (After)",
-        m1.metric(
+      m1.metric(
          "Equalized Odds Diff (After)",
-         f"{mit_summary['mitigated_
-         eo_diff']:.3f}",
+         f"{mit_summary['mitigated_eo_diff']:.3f}",
+         delta=f"{eo_delta:+.3f} vs baseline",
+         delta_color="inverse",
+     )
