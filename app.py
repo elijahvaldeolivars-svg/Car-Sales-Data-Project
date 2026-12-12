@@ -47,37 +47,6 @@ def load_artifacts():
 
     return metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary, mit_err
 
-def build_proxy_group_table(presidio_rows: pd.DataFrame, group_type: str) -> tuple[pd.DataFrame, str]:
-    df = presidio_rows.copy()
-    df["paid_over_msrp"] = (df["final_sale_price"] > df["vehicle_msrp"]).astype(int)
-    df["markup"] = df["final_sale_price"] - df["vehicle_msrp"]
-
-    if group_type == "Driver's License ZIP (Geographic Proxy)":
-        col_name = "ZIP Code"
-        df[col_name] = df["drivers_license_zip"].astype(str)
-    else:
-        col_name = "Credit Score Tier"
-        df[col_name] = pd.cut(
-            df["credit_score"],
-            bins=[0, 579, 669, 739, 850],
-            labels=["Subprime (<580)", "Fair (580-669)", "Good (670-739)", "Prime (740+)"],
-        ).astype(str)
-
-    summary = (
-        df.groupby(col_name, observed=False)
-        .agg(
-            Transactions=("sale_id", "count"),
-            **{
-                "Actual Over-MSRP Rate": ("paid_over_msrp", "mean"),
-                "Mean Dollar Markup ($)": ("markup", "mean"),
-                "Avg Credit Score": ("credit_score", "mean"),
-                "Avg Income ($)": ("annual_income", "mean"),
-            },
-        )
-        .reset_index()
-    )
-    return summary, col_name
-
 def build_beeswarm_df(shap_imp, shap_details):
     feature_order = shap_imp["Feature"].tolist()
     rng = np.random.default_rng(42)
@@ -105,10 +74,7 @@ def build_beeswarm_df(shap_imp, shap_details):
     return pd.DataFrame(records), feature_order
 
 st.title("🚗 Car Dataset Bias, Privacy & Explainability Audit")
-st.caption(
-    "Governance audit across 10,000 synthetic vehicle transactions evaluating PII/proxy leakage (Presidio), "
-    "group pricing disparities, Equalized Odds & ThresholdOptimizer mitigation (Fairlearn), and feature attribution (SHAP)."
-)
+st.caption("Governance audit across 10,000 synthetic vehicle transactions evaluating PII/proxy leakage, group pricing disparities, Equalized Odds mitigation, and SHAP attribution.")
 
 try:
     metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary, mit_err = load_artifacts()
@@ -133,86 +99,25 @@ tab1, tab2, tab3, tab4 = st.tabs([
     "🧠 Explainability (SHAP)",
 ])
 
-# ==================== TAB 1: FAIRLEARN & SENSITIVE VS NON-SENSITIVE ====================
+# ==================== TAB 1: FAIRLEARN ====================
 with tab1:
-    st.subheader("1. Sensitive vs. Non-Sensitive Feature Classification")
-    st.markdown(
-        "A common AI mistake is assuming data is 'safe' once **Race** and **Gender** are deleted. "
-        "In reality, dataset features fall into **four distinct sensitivity tiers**—and seemingly non-sensitive "
-        "variables (like ZIP code or credit score) often act as **hidden proxies**."
-    )
-
-    sensitivity_taxonomy = pd.DataFrame([
-        {
-            "Sensitivity Tier": "🔴 Direct Protected Attributes",
-            "Dataset Columns": "customer_race, customer_gender",
-            "Used in AI Training?": "No (Removed)",
-            "Governance Risk": "Legally protected traits; used strictly as audit keys to measure group fairness.",
-        },
-        {
-            "Sensitivity Tier": "🟠 Direct PII (Identifiers)",
-            "Dataset Columns": "sale_id, sale_timestamp",
-            "Used in AI Training?": "No (Removed)",
-            "Governance Risk": "Traces back to an individual transaction; must be redacted (<REDACTED>) before sharing.",
-        },
-        {
-            "Sensitivity Tier": "🟡 Quasi-Identifiers / Proxies",
-            "Dataset Columns": "drivers_license_zip, credit_score, annual_income",
-            "Used in AI Training?": "Yes (As Features)",
-            "Governance Risk": "Look non-sensitive, but correlate strongly with race/gender and drive redlining bias.",
-        },
-        {
-            "Sensitivity Tier": "🟢 Non-Sensitive Operational Features",
-            "Dataset Columns": "vehicle_category, vehicle_msrp, shopping_duration_days, touchpoints_count, previous_cars_owned",
-            "Used in AI Training?": "Yes (As Features)",
-            "Governance Risk": "Low direct identity risk; reflect vehicle choice and shopping behavior.",
-        },
-    ])
-    st.dataframe(sensitivity_taxonomy, use_container_width=True, hide_index=True)
-
-    st.divider()
-
-    st.subheader("2. Group Fairness & Error Rate Audit (Protected & Proxy Attributes)")
-    st.markdown(
-        "Compare outcomes across **Protected Attributes** (`Race`, `Gender`) as well as **Quasi-Identifier Proxies** "
-        "(`ZIP Code`, `Credit Score Tier`) to see how pricing and model errors shift across groups."
-    )
-
+    st.subheader("Group Fairness & Error Rate Audit")
     group_choice = st.radio(
-        "Select Attribute to Audit:",
-        [
-            "Customer Race (Protected)",
-            "Customer Gender (Protected)",
-            "Driver's License ZIP (Geographic Proxy)",
-            "Credit Score Tier (Financial Proxy)",
-        ],
+        "Select Protected Attribute:",
+        ["Customer Race", "Customer Gender"],
         horizontal=True,
     )
 
-    is_protected = group_choice in ["Customer Race (Protected)", "Customer Gender (Protected)"]
+    active_df = race_df.copy() if group_choice == "Customer Race" else gender_df.copy()
+    group_col = "customer_race" if group_choice == "Customer Race" else "customer_gender"
 
-    if group_choice == "Customer Race (Protected)":
-        active_df = race_df.copy()
-        group_col = "customer_race"
-    elif group_choice == "Customer Gender (Protected)":
-        active_df = gender_df.copy()
-        group_col = "customer_gender"
-    else:
-        active_df, group_col = build_proxy_group_table(presidio_rows, group_choice)
-
-    if is_protected and "True Positive Rate" in active_df.columns:
+    if "True Positive Rate" in active_df.columns:
         active_df["False Negative Rate"] = 1.0 - active_df["True Positive Rate"]
 
     c1, c2 = st.columns(2)
     with c1:
-        if is_protected:
-            st.markdown(f"**Actual vs. Predicted Over-MSRP Rate by {group_choice}**")
-            rate_chart_df = active_df.set_index(group_col)[
-                ["Actual Over-MSRP Rate", "Selection Rate (Predicted Over-MSRP)"]
-            ]
-        else:
-            st.markdown(f"**Actual Over-MSRP Rate by {group_choice}**")
-            rate_chart_df = active_df.set_index(group_col)[["Actual Over-MSRP Rate"]]
+        st.markdown(f"**Actual vs. Predicted Over-MSRP Rate by {group_choice}**")
+        rate_chart_df = active_df.set_index(group_col)[["Actual Over-MSRP Rate", "Selection Rate (Predicted Over-MSRP)"]]
         st.bar_chart(rate_chart_df)
 
     with c2:
@@ -220,122 +125,17 @@ with tab1:
         markup_chart_df = active_df.set_index(group_col)[["Mean Dollar Markup ($)"]]
         st.bar_chart(markup_chart_df)
 
-    if is_protected:
-        st.divider()
-        st.markdown(f"**False Positive Rate (FPR) vs. False Negative Rate (FNR) by {group_choice}**")
-        err1, err2 = st.columns([1.4, 1])
-        with err1:
-            error_cols = [c for c in ["False Positive Rate", "False Negative Rate"] if c in active_df.columns]
-            if error_cols:
-                err_chart_df = active_df.set_index(group_col)[error_cols]
-                st.bar_chart(err_chart_df)
-
-        with err2:
-            st.info(
-                "**How to Read These Error Rates:**\n"
-                "- **False Positive Rate (FPR):** Customer paid *at or below* MSRP, but the model falsely flagged them as Over-MSRP.\n"
-                "- **False Negative Rate (FNR = 1 - TPR):** Customer *paid Over-MSRP*, but the model missed the markup.\n"
-                "- **Equalized Odds Gap:** Driven by the largest gap across groups in either FPR or TPR (1 - FNR)."
-            )
-
-    st.markdown(f"**Detailed Group Metrics Table ({group_choice})**")
-    st.dataframe(active_df, use_container_width=True, hide_index=True)
-
     st.divider()
+    st.markdown(f"**False Positive Rate (FPR) vs. False Negative Rate (FNR) by {group_choice}**")
+    err1, err2 = st.columns([1.4, 1])
+    with err1:
+        error_cols = [c for c in ["False Positive Rate", "False Negative Rate"] if c in active_df.columns]
+        if error_cols:
+            err_chart_df = active_df.set_index(group_col)[error_cols]
+            st.bar_chart(err_chart_df)
 
-    st.subheader("3. Root Cause: How Proxies Leak Protected Information")
-    root_group_label = st.radio(
-        "Inspect Proxy Leakage Against:",
-        ["Customer Race", "Customer Gender"],
-        horizontal=True,
-        key="root_cause_radio",
-    )
-    root_col = "customer_race" if root_group_label == "Customer Race" else "customer_gender"
-
-    rc1, rc2 = st.columns(2)
-    with rc1:
-        st.markdown(f"**Mechanism A: Geographic Redlining (`drivers_license_zip` by {root_group_label})**")
-        zip_group_counts = (
-            presidio_rows.assign(ZIP=presidio_rows["drivers_license_zip"].astype(str))
-            .groupby(["ZIP", root_col])
-            .size()
-            .reset_index(name="Transactions")
-        )
-        zip_bar = (
-            alt.Chart(zip_group_counts)
-            .mark_bar()
-            .encode(
-                x=alt.X("ZIP:N", title="Driver's License ZIP Code"),
-                y=alt.Y("Transactions:Q", stack="normalize", axis=alt.Axis(format="%"), title="Group Share (%)"),
-                color=alt.Color(f"{root_col}:N", title=root_group_label),
-                tooltip=["ZIP:N", f"{root_col}:N", "Transactions:Q"],
-            )
-            .properties(height=320)
-        )
-        st.altair_chart(zip_bar, use_container_width=True)
-
-    with rc2:
-        st.markdown(f"**Mechanism B: Financial & Behavioral Proxy Distributions by {root_group_label}**")
-        proxy_candidates = [
-            c for c in ["annual_income", "credit_score", "shopping_duration_days", "touchpoints_count", "vehicle_msrp"]
-            if c in shap_details.columns
-        ]
-        chosen_proxy = st.selectbox(
-            "Select Proxy Feature to Compare Across Groups:",
-            proxy_candidates,
-            index=0,
-        )
-        proxy_box = (
-            alt.Chart(shap_details)
-            .mark_boxplot(extent="min-max")
-            .encode(
-                x=alt.X(f"{root_col}:N", title=root_group_label),
-                y=alt.Y(f"{chosen_proxy}:Q", title=chosen_proxy, scale=alt.Scale(zero=False)),
-                color=alt.Color(f"{root_col}:N", legend=None),
-            )
-            .properties(height=280)
-        )
-        st.altair_chart(proxy_box, use_container_width=True)
-
-# ==================== TAB 2: THRESHOLD OPTIMIZER ====================
-with tab2:
-    st.subheader("Post-Processing Mitigation with Fairlearn `ThresholdOptimizer`")
-    st.markdown(
-        "`ThresholdOptimizer` takes the trained baseline model's predicted probabilities and learns "
-        "group-specific decision thresholds that equalize **True Positive Rates** and **False Positive Rates** "
-        "(`constraints='equalized_odds'`) while maximizing overall accuracy."
-    )
-
-    if mit_df is None or mit_summary is None:
-        st.warning(f"Mitigation load status: {mit_err}")
-    else:
-        eo_delta = mit_summary["mitigated_eo_diff"] - mit_summary["baseline_eo_diff"]
-        dp_delta = mit_summary["mitigated_dp_diff"] - mit_summary["baseline_dp_diff"]
-        acc_delta = mit_summary["mitigated_accuracy"] - mit_summary["baseline_accuracy"]
-
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric(
-            "Equalized Odds Diff (After)",
-            f"{mit_summary['mitigated_eo_diff']:.3f}",
-            delta=f"{eo_delta:+.3f} vs baseline",
-            delta_color="inverse",
-        )
-        m2.metric(
-            "Demographic Parity Diff (After)",
-            f"{mit_summary['mitigated_dp_diff']:.3f}",
-            delta=f"{dp_delta:+.3f} vs baseline",
-            delta_color="inverse",
-        )
-        m3.metric(
-            "Demographic Parity Ratio (After)",
-            f"{mit_summary['mitigated_dp_ratio']:.3f}",
-            help="Closer to 1.00 indicates stronger parity across groups (4/5ths rule threshold = 0.80).",
-        )
-        m4.metric(
-            "Model Accuracy (After)",
-      m1.metric(
-         "Equalized Odds Diff (After)",
-         f"{mit_summary['mitigated_eo_diff']:.3f}",
-         delta=f"{eo_delta:+.3f} vs baseline",
-         delta_color="inverse",
-     )
+    with err2:
+        st.info(
+            "**How to Read These Error Rates:**\n"
+            "- **False Positive Rate (FPR):** Customer paid at or below MSRP, but the model falsely flagged them as Over-MSRP.\n"
+            "- **False
