@@ -1,0 +1,10 @@
+{
+  "baseline_accuracy": 0.8532,
+  "mitigated_accuracy": 0.8284,
+  "baseline_eo_diff": 0.1091,
+  "mitigated_eo_diff": 0.0657,
+  "baseline_dp_diff": 0.1288,
+  "mitigated_dp_diff": 0.1007,
+  "baseline_dp_ratio": 0.8333,
+  "mitigated_dp_ratio": 0.8647
+}
