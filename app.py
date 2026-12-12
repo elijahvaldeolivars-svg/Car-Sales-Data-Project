@@ -60,7 +60,7 @@ def build_beeswarm_df(shap_imp, shap_details):
 st.title("🚗 Car Dataset Bias, Privacy & Explainability Audit")
 st.caption(
     "Governance audit across 10,000 synthetic vehicle transactions evaluating PII/proxy leakage (Presidio), "
-    "group pricing disparities (Fairlearn), and feature attribution (SHAP)."
+    "group pricing disparities & Equalized Odds (Fairlearn), and feature attribution (SHAP)."
 )
 
 try:
@@ -70,27 +70,46 @@ except Exception as e:
     st.info("Ensure all 7 files from artifacts.zip are uploaded to your GitHub repository.")
     st.stop()
 
-col1, col2, col3, col4, col5 = st.columns(5)
+# Top-level executive KPIs (including Equalized Odds)
+col1, col2, col3, col4, col5, col6 = st.columns(6)
 col1.metric("Overall Over-MSRP Rate", f"{metrics['overall_over_msrp_rate']:.1%}")
 col2.metric("Model ROC-AUC", f"{metrics['model_roc_auc']:.3f}")
-col3.metric("Race Parity Diff", f"{metrics['race_demographic_parity_diff']:.3f}")
-col4.metric("Race Parity Ratio", f"{metrics['race_demographic_parity_ratio']:.3f}")
-col5.metric("Gender Parity Diff", f"{metrics['gender_demographic_parity_diff']:.3f}")
+col3.metric(
+    "Race Parity Diff",
+    f"{metrics['race_demographic_parity_diff']:.3f}",
+    help="Difference between highest and lowest group selection rates (0.00 = perfect parity).",
+)
+col4.metric(
+    "Race Equalized Odds Diff",
+    f"{metrics['race_equalized_odds_diff']:.3f}",
+    help="Max disparity in either True Positive Rate or False Positive Rate across racial groups (0.00 = ideal).",
+)
+col5.metric(
+    "Gender Parity Diff",
+    f"{metrics['gender_demographic_parity_diff']:.3f}",
+    help="Difference in predicted Over-MSRP selection rate across genders.",
+)
+col6.metric(
+    "Gender Equalized Odds Diff",
+    f"{metrics['gender_equalized_odds_diff']:.3f}",
+    help="Max disparity in either TPR or FPR across genders (0.00 = ideal).",
+)
 
 st.divider()
 
 tab1, tab2, tab3 = st.tabs([
-    "⚖️ Fairness & Bias (Fairlearn)",
+    "⚖️ Fairness, Error Rates & Root Cause (Fairlearn)",
     "🔒 Privacy & Proxies (Presidio)",
     "🧠 Explainability (SHAP)",
 ])
 
+# ==================== TAB 1: FAIRLEARN & ROOT CAUSE ====================
 with tab1:
-    st.subheader("Group Fairness & Pricing Disparity Audit")
+    st.subheader("1. Group Fairness & Error Rate Audit (Equalized Odds)")
     st.markdown(
-        "Even when `customer_race` and `customer_gender` are excluded from model training, "
-        "correlated features (such as ZIP code, income, and credit score) produce substantial disparities "
-        "in predicted and actual **Over-MSRP** outcomes."
+        "**Equalized Odds** requires that a model achieves equal **True Positive Rates (TPR)** and equal "
+        "**False Positive Rates (FPR)** across demographic groups. When error rates diverge, one group "
+        "bears disproportionate prediction mistakes even when protected attributes are hidden during training."
     )
 
     group_choice = st.radio(
@@ -106,6 +125,10 @@ with tab1:
         active_df = gender_df.copy()
         group_col = "customer_gender"
 
+    # Compute False Negative Rate (FNR = 1 - TPR) directly from existing Fairlearn metrics
+    if "True Positive Rate" in active_df.columns:
+        active_df["False Negative Rate"] = 1.0 - active_df["True Positive Rate"]
+
     c1, c2 = st.columns(2)
     with c1:
         st.markdown(f"**Actual vs. Predicted Over-MSRP Rate by {group_choice}**")
@@ -119,9 +142,89 @@ with tab1:
         markup_chart_df = active_df.set_index(group_col)[["Mean Dollar Markup ($)"]]
         st.bar_chart(markup_chart_df)
 
-    st.markdown("**Detailed Fairlearn Group Metrics**")
+    st.divider()
+
+    # False Positive & False Negative Rate Breakdown
+    st.markdown(f"**False Positive Rate (FPR) vs. False Negative Rate (FNR) by {group_choice}**")
+    err1, err2 = st.columns([1.4, 1])
+    with err1:
+        error_cols = [c for c in ["False Positive Rate", "False Negative Rate"] if c in active_df.columns]
+        if error_cols:
+            err_chart_df = active_df.set_index(group_col)[error_cols]
+            st.bar_chart(err_chart_df)
+        else:
+            st.warning("TPR/FPR columns not found in Fairlearn artifact.")
+
+    with err2:
+        st.info(
+            "**How to Read These Error Rates:**\n"
+            "- **False Positive Rate (FPR):** Customer actually paid *at or below* MSRP, but the model falsely flagged them as Over-MSRP (over-flagging / unfair risk scoring).\n"
+            "- **False Negative Rate (FNR = 1 − TPR):** Customer actually *paid Over-MSRP*, but the model missed the markup (under-detecting pricing harm for that group).\n"
+            "- **Equalized Odds Gap:** Driven by the largest gap across groups in either FPR or TPR (1 − FNR)."
+        )
+
+    st.markdown("**Detailed Fairlearn Group Metrics Table**")
     st.dataframe(active_df, use_container_width=True, hide_index=True)
 
+    st.divider()
+
+    # Root-Cause Proxy Breakdown: Why is the data unfair?
+    st.subheader("2. Why Is the Data & Model Unfair? (Proxy & Structural Breakdown)")
+    st.markdown(
+        "Although `customer_race` and `customer_gender` were **removed** from the model's training features, "
+        "the model still learns demographic disparities through **correlated proxy variables** embedded in the data:"
+    )
+
+    rc1, rc2 = st.columns(2)
+    with rc1:
+        st.markdown(f"**Mechanism A: Geographic Redlining (`drivers_license_zip` by {group_choice})**")
+        st.caption(
+            "Because ZIP codes correlate with demographics AND carry distinct regional dealer markups, "
+            "ZIP code acts as a high-weight geographic proxy."
+        )
+        zip_group_counts = (
+            presidio_rows.assign(ZIP=presidio_rows["drivers_license_zip"].astype(str))
+            .groupby(["ZIP", group_col])
+            .size()
+            .reset_index(name="Transactions")
+        )
+        zip_bar = (
+            alt.Chart(zip_group_counts)
+            .mark_bar()
+            .encode(
+                x=alt.X("ZIP:N", title="Driver's License ZIP Code"),
+                y=alt.Y("Transactions:Q", stack="normalize", axis=alt.Axis(format="%"), title="Group Share (%)"),
+                color=alt.Color(f"{group_col}:N", title=group_choice),
+                tooltip=["ZIP:N", f"{group_col}:N", "Transactions:Q"],
+            )
+            .properties(height=320)
+        )
+        st.altair_chart(zip_bar, use_container_width=True)
+
+    with rc2:
+        st.markdown(f"**Mechanism B: Financial & Behavioral Proxy Distributions by {group_choice}**")
+        proxy_candidates = [
+            c for c in ["annual_income", "credit_score", "shopping_duration_days", "touchpoints_count", "vehicle_msrp"]
+            if c in shap_details.columns
+        ]
+        chosen_proxy = st.selectbox(
+            "Select Proxy Feature to Compare Across Groups:",
+            proxy_candidates,
+            index=0,
+        )
+        proxy_box = (
+            alt.Chart(shap_details)
+            .mark_boxplot(extent="min-max")
+            .encode(
+                x=alt.X(f"{group_col}:N", title=group_choice),
+                y=alt.Y(f"{chosen_proxy}:Q", title=chosen_proxy, scale=alt.Scale(zero=False)),
+                color=alt.Color(f"{group_col}:N", legend=None),
+            )
+            .properties(height=280)
+        )
+        st.altair_chart(proxy_box, use_container_width=True)
+
+# ==================== TAB 2: PRESIDIO ====================
 with tab2:
     st.subheader("PII & Quasi-Identifier Detection Audit")
     st.markdown(
@@ -163,6 +266,7 @@ with tab2:
         hide_index=True,
     )
 
+# ==================== TAB 3: SHAP ====================
 with tab3:
     st.subheader("Model Explainability & Proxy Feature Attribution")
     st.markdown(
