@@ -333,4 +333,7 @@ with tab2:
         )
         m4.metric(
             "Model Accuracy (After)",
-            f"{mit_summary['mitigated_
+        m1.metric(
+         "Equalized Odds Diff (After)",
+         f"{mit_summary['mitigated_
+         eo_diff']:.3f}",
