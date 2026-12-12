@@ -68,7 +68,6 @@ def build_proxy_group_table(presidio_rows: pd.DataFrame, shap_details: pd.DataFr
         summary = df.groupby(col_name, observed=False).agg(**agg_dict).reset_index()
         return summary, col_name
 
-    # Credit Score Tier uses shap_details (which always has credit_score & SHAP values)
     df = shap_details.copy()
     col_name = "Credit Score Tier"
     df[col_name] = pd.cut(
@@ -327,4 +326,97 @@ with tab2:
     else:
         eo_delta = mit_summary["mitigated_eo_diff"] - mit_summary["baseline_eo_diff"]
         dp_delta = mit_summary["mitigated_dp_diff"] - mit_summary["baseline_dp_diff"]
-        acc_delta = mit
+        acc_delta = mit_summary["mitigated_accuracy"] - mit_summary["baseline_accuracy"]
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Equalized Odds Diff (After)", f"{mit_summary['mitigated_eo_diff']:.3f}", delta=f"{eo_delta:+.3f} vs baseline", delta_color="inverse")
+        m2.metric("Demographic Parity Diff (After)", f"{mit_summary['mitigated_dp_diff']:.3f}", delta=f"{dp_delta:+.3f} vs baseline", delta_color="inverse")
+        m3.metric("Demographic Parity Ratio (After)", f"{mit_summary['mitigated_dp_ratio']:.3f}")
+        m4.metric("Model Accuracy (After)", f"{mit_summary['mitigated_accuracy']:.1%}", delta=f"{acc_delta:+.1%} fairness-accuracy trade-off")
+
+        st.divider()
+
+        metric_to_compare = st.selectbox(
+            "Select Metric to Compare Before vs. After Mitigation:",
+            [
+                "False Positive Rate",
+                "False Negative Rate",
+                "True Positive Rate",
+                "Selection Rate",
+                "Accuracy",
+            ],
+            index=0,
+        )
+
+        comp_chart = (
+            alt.Chart(mit_df)
+            .mark_bar()
+            .encode(
+                x=alt.X("customer_race:N", title="Customer Race"),
+                y=alt.Y(f"{metric_to_compare}:Q", title=metric_to_compare, axis=alt.Axis(format=".0%")),
+                color=alt.Color(
+                    "Stage:N",
+                    scale=alt.Scale(range=["#E53935", "#1E88E5"]),
+                    title="Model Stage",
+                ),
+                xOffset=alt.XOffset("Stage:N"),
+                tooltip=[
+                    "customer_race:N",
+                    "Stage:N",
+                    alt.Tooltip(f"{metric_to_compare}:Q", format=".1%"),
+                ],
+            )
+            .properties(height=380, title=f"{metric_to_compare} by Customer Race: Unmitigated vs. ThresholdOptimizer")
+        )
+        st.altair_chart(comp_chart, use_container_width=True)
+
+        st.markdown("**Full Before-and-After Comparison Table**")
+        st.dataframe(mit_df, use_container_width=True, hide_index=True)
+
+# ==================== TAB 3: PRESIDIO ====================
+with tab3:
+    st.subheader("PII & Quasi-Identifier Detection Audit")
+    st.markdown(
+        "Presidio scanned structured fields and synthesized transaction logs to identify direct identifiers "
+        "(`SALE_RECORD_ID`, `DATE_TIME`) and high-risk geographic/demographic proxies (`US_ZIP_CODE`, `NRP`)."
+    )
+
+    p1, p2 = st.columns([1, 1.3])
+    with p1:
+        st.markdown("**Column-Level Leakage Summary**")
+        st.dataframe(presidio_summary, use_container_width=True, hide_index=True)
+
+    with p2:
+        st.markdown("**Mean Price Markup ($) by 5-Digit Driver's License ZIP (Geographic Proxy)**")
+        zip_summary = (
+            presidio_rows.groupby("drivers_license_zip")
+            .agg(
+                Transactions=("final_sale_price", "count"),
+                Avg_MSRP=("vehicle_msrp", "mean"),
+                Avg_Sale_Price=("final_sale_price", "mean"),
+            )
+            .reset_index()
+        )
+        zip_summary["Avg Markup ($)"] = zip_summary["Avg_Sale_Price"] - zip_summary["Avg_MSRP"]
+        zip_summary["drivers_license_zip"] = zip_summary["drivers_license_zip"].astype(str)
+        zip_chart_df = zip_summary.set_index("drivers_license_zip")[["Avg Markup ($)"]]
+        st.bar_chart(zip_chart_df)
+
+    st.markdown("**Redacted Transaction Audit Log (Safe for Public Dashboard Display)**")
+    selected_cat = st.multiselect(
+        "Filter by Vehicle Category:",
+        options=sorted(presidio_rows["vehicle_category"].unique()),
+        default=sorted(presidio_rows["vehicle_category"].unique()),
+    )
+    filtered_rows = presidio_rows[presidio_rows["vehicle_category"].isin(selected_cat)]
+    st.dataframe(
+        filtered_rows[["anonymized_audit_text", "pii_entity_count", "detected_entities"]].head(50),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+# ==================== TAB 4: SHAP ====================
+with tab4:
+    st.subheader("Model Explainability & Proxy Feature Attribution")
+    st.markdown(
+        "Global and local SHAP values show which features push the model toward predicting an **Over
