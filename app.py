@@ -138,4 +138,10 @@ with tab1:
         st.info(
             "**How to Read These Error Rates:**\n"
             "- **False Positive Rate (FPR):** Customer paid at or below MSRP, but the model falsely flagged them as Over-MSRP.\n"
-            "- **False
+      with err2:
+     st.info(
+         "**How to Read These Error Rates:**\n"
+         "- **FPR:** Paid at/below MSRP, falsely flagged Over-MSRP.\n"
+         "- **FNR (1 - TPR):** Paid Over-MSRP, missed by model.\n"
+         "- **Equalized Odds Gap:** Largest group gap in FPR or TPR."
+     )
