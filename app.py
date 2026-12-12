@@ -17,7 +17,23 @@ def resolve_path(filename: str) -> str:
     subpath = os.path.join("artifacts", filename)
     if os.path.exists(subpath):
         return subpath
-    raise FileNotFoundError(f"Could not find {filename} in root or artifacts/ directory.")
+    stem, ext = os.path.splitext(filename)
+    for root, _, files in os.walk("."):
+        if ".git" in root:
+            continue
+        for f in files:
+            if f == filename or (f.startswith(stem) and f.endswith(ext)):
+                return os.path.join(root, f)
+    raise FileNotFoundError(f"Could not find {filename} anywhere in repository.")
+
+def list_repo_files():
+    found = []
+    for root, _, files in os.walk("."):
+        if ".git" in root:
+            continue
+        for f in files:
+            found.append(os.path.join(root, f).lstrip("./"))
+    return sorted(found)
 
 @st.cache_data
 def load_artifacts():
@@ -30,15 +46,15 @@ def load_artifacts():
     shap_imp = pd.read_csv(resolve_path("shap_importance.csv"))
     shap_details = pd.read_parquet(resolve_path("shap_sample_details.parquet"))
 
-    mit_df, mit_summary = None, None
+    mit_df, mit_summary, mit_err = None, None, None
     try:
         mit_df = pd.read_csv(resolve_path("fairlearn_mitigation_by_race.csv"))
         with open(resolve_path("fairlearn_mitigation_summary.json"), "r") as f:
             mit_summary = json.load(f)
-    except FileNotFoundError:
-        pass
+    except Exception as e:
+        mit_err = str(e)
 
-    return metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary
+    return metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary, mit_err
 
 def build_beeswarm_df(shap_imp, shap_details):
     feature_order = shap_imp["Feature"].tolist()
@@ -73,13 +89,12 @@ st.caption(
 )
 
 try:
-    metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary = load_artifacts()
+    metrics, race_df, gender_df, presidio_summary, presidio_rows, shap_imp, shap_details, mit_df, mit_summary, mit_err = load_artifacts()
 except Exception as e:
     st.error(f"Missing or unreadable artifact file: {e}")
-    st.info("Ensure all artifact files are uploaded to your GitHub repository.")
+    st.write("Files currently visible in repository:", list_repo_files())
     st.stop()
 
-# Top-level executive KPIs
 col1, col2, col3, col4, col5, col6 = st.columns(6)
 col1.metric("Overall Over-MSRP Rate", f"{metrics['overall_over_msrp_rate']:.1%}")
 col2.metric("Model ROC-AUC", f"{metrics['model_roc_auc']:.3f}")
@@ -235,10 +250,9 @@ with tab2:
     )
 
     if mit_df is None or mit_summary is None:
-        st.warning(
-            "Mitigation artifacts (`fairlearn_mitigation_by_race.csv` and `fairlearn_mitigation_summary.json`) "
-            "were not found in the repository root."
-        )
+        st.warning(f"Mitigation load status: {mit_err}")
+        st.write("**Files currently visible in your GitHub repository:**", list_repo_files())
+        st.info("If you see `mitigation_artifacts.zip` in the list above, unzip it on your computer and upload the two files inside (`fairlearn_mitigation_by_race.csv` and `fairlearn_mitigation_summary.json`).")
     else:
         eo_delta = mit_summary["mitigated_eo_diff"] - mit_summary["baseline_eo_diff"]
         dp_delta = mit_summary["mitigated_dp_diff"] - mit_summary["baseline_dp_diff"]
@@ -333,4 +347,81 @@ with tab3:
         )
         zip_summary["Avg Markup ($)"] = zip_summary["Avg_Sale_Price"] - zip_summary["Avg_MSRP"]
         zip_summary["drivers_license_zip"] = zip_summary["drivers_license_zip"].astype(str)
-        zip_chart_df = zip_summary
+        zip_chart_df = zip_summary.set_index("drivers_license_zip")[["Avg Markup ($)"]]
+        st.bar_chart(zip_chart_df)
+
+    st.markdown("**Redacted Transaction Audit Log (Safe for Public Dashboard Display)**")
+    selected_cat = st.multiselect(
+        "Filter by Vehicle Category:",
+        options=sorted(presidio_rows["vehicle_category"].unique()),
+        default=sorted(presidio_rows["vehicle_category"].unique()),
+    )
+    filtered_rows = presidio_rows[presidio_rows["vehicle_category"].isin(selected_cat)]
+    st.dataframe(
+        filtered_rows[["anonymized_audit_text", "pii_entity_count", "detected_entities"]].head(50),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+# ==================== TAB 4: SHAP ====================
+with tab4:
+    st.subheader("Model Explainability & Proxy Feature Attribution")
+    st.markdown(
+        "Global and local SHAP values show which features push the model toward predicting an **Over-MSRP** "
+        "outcome—highlighting how non-protected features can act as demographic proxies."
+    )
+
+    st.markdown("**SHAP Summary Beeswarm Plot (500-Row Audit Sample)**")
+    st.caption(
+        "Each dot is one customer transaction. Horizontal position shows whether the feature pushed the "
+        "Over-MSRP prediction higher (right) or lower (left); color shows normalized feature value (blue = low, red = high)."
+    )
+
+    beeswarm_df, feature_order = build_beeswarm_df(shap_imp, shap_details)
+
+    zero_rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(
+        color="gray", strokeDash=[4, 4]
+    ).encode(x="x:Q")
+
+    beeswarm_points = (
+        alt.Chart(beeswarm_df)
+        .mark_circle(size=32, opacity=0.75)
+        .encode(
+            x=alt.X("SHAP Value:Q", title="SHAP Value (Impact on Over-MSRP Prediction)"),
+            y=alt.Y("Feature:N", sort=feature_order, title=None),
+            yOffset=alt.YOffset("Jitter:Q"),
+            color=alt.Color(
+                "Normalized Value:Q",
+                scale=alt.Scale(
+                    domain=[0, 0.5, 1],
+                    range=["#1E88E5", "#9C27B0", "#FF0D57"],
+                ),
+                legend=alt.Legend(title="Feature Value (Low -> High)"),
+            ),
+            tooltip=["Feature:N", "Raw Feature Value:Q", alt.Tooltip("SHAP Value:Q", format=".4f")],
+        )
+        .properties(height=420)
+    )
+
+    st.altair_chart(zero_rule + beeswarm_points, use_container_width=True)
+
+    st.divider()
+
+    s1, s2 = st.columns(2)
+    with s1:
+        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
+        shap_chart_df = shap_imp.set_index("Feature")[["Mean |SHAP Value|"]]
+        st.bar_chart(shap_chart_df, horizontal=True)
+
+    with s2:
+        top_features = shap_imp["Feature"].tolist()
+        chosen_feat = st.selectbox("Inspect Feature Impact vs. SHAP Value:", top_features, index=0)
+        shap_col = f"shap_{chosen_feat}"
+
+        st.markdown(f"**SHAP Dependence: {chosen_feat} colored by Customer Race**")
+        st.scatter_chart(
+            shap_details,
+            x=chosen_feat,
+            y=shap_col,
+            color="customer_race",
+        )
