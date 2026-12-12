@@ -418,5 +418,4 @@ with tab3:
 # ==================== TAB 4: SHAP ====================
 with tab4:
     st.subheader("Model Explainability & Proxy Feature Attribution")
-    st.markdown(
-        "Global and local SHAP values show which features push the model toward predicting an **Over
+    st.markdown("Global and local SHAP values show which features push the model toward predicting Over-MSRP.")
