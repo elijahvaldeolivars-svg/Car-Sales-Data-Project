@@ -138,10 +138,186 @@ with tab1:
         st.info(
             "**How to Read These Error Rates:**\n"
             "- **False Positive Rate (FPR):** Customer paid at or below MSRP, but the model falsely flagged them as Over-MSRP.\n"
-      with err2:
-     st.info(
-         "**How to Read These Error Rates:**\n"
-         "- **FPR:** Paid at/below MSRP, falsely flagged Over-MSRP.\n"
-         "- **FNR (1 - TPR):** Paid Over-MSRP, missed by model.\n"
-         "- **Equalized Odds Gap:** Largest group gap in FPR or TPR."
-     )
+            "- **False Negative Rate (FNR = 1 - TPR):** Customer paid Over-MSRP, but the model missed the markup.\n"
+            "- **Equalized Odds Gap:** Driven by the largest gap across groups in either FPR or TPR (1 - FNR)."
+        )
+
+    st.markdown(f"**Detailed Group Metrics Table ({group_choice})**")
+    st.dataframe(active_df, use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.subheader("Root Cause: How Proxies Leak Protected Information")
+    rc1, rc2 = st.columns(2)
+    with rc1:
+        st.markdown(f"**Mechanism A: Geographic Redlining (`drivers_license_zip` by {group_choice})**")
+        zip_group_counts = (
+            presidio_rows.assign(ZIP=presidio_rows["drivers_license_zip"].astype(str))
+            .groupby(["ZIP", group_col])
+            .size()
+            .reset_index(name="Transactions")
+        )
+        zip_bar = (
+            alt.Chart(zip_group_counts)
+            .mark_bar()
+            .encode(
+                x=alt.X("ZIP:N", title="Driver's License ZIP Code"),
+                y=alt.Y("Transactions:Q", stack="normalize", axis=alt.Axis(format="%"), title="Group Share (%)"),
+                color=alt.Color(f"{group_col}:N", title=group_choice),
+                tooltip=["ZIP:N", f"{group_col}:N", "Transactions:Q"],
+            )
+            .properties(height=320)
+        )
+        st.altair_chart(zip_bar, use_container_width=True)
+
+    with rc2:
+        st.markdown(f"**Mechanism B: Financial & Behavioral Proxy Distributions by {group_choice}**")
+        proxy_candidates = [
+            c for c in ["annual_income", "credit_score", "shopping_duration_days", "touchpoints_count", "vehicle_msrp"]
+            if c in shap_details.columns
+        ]
+        chosen_proxy = st.selectbox("Select Proxy Feature to Compare Across Groups:", proxy_candidates, index=0)
+        proxy_box = (
+            alt.Chart(shap_details)
+            .mark_boxplot(extent="min-max")
+            .encode(
+                x=alt.X(f"{group_col}:N", title=group_choice),
+                y=alt.Y(f"{chosen_proxy}:Q", title=chosen_proxy, scale=alt.Scale(zero=False)),
+                color=alt.Color(f"{group_col}:N", legend=None),
+            )
+            .properties(height=280)
+        )
+        st.altair_chart(proxy_box, use_container_width=True)
+
+# ==================== TAB 2: THRESHOLD OPTIMIZER ====================
+with tab2:
+    st.subheader("Post-Processing Mitigation with Fairlearn `ThresholdOptimizer`")
+    st.markdown("`ThresholdOptimizer` learns group-specific decision thresholds that equalize True Positive and False Positive Rates (`equalized_odds`) while preserving accuracy.")
+
+    if mit_df is None or mit_summary is None:
+        st.warning(f"Mitigation load status: {mit_err}")
+    else:
+        eo_delta = mit_summary["mitigated_eo_diff"] - mit_summary["baseline_eo_diff"]
+        dp_delta = mit_summary["mitigated_dp_diff"] - mit_summary["baseline_dp_diff"]
+        acc_delta = mit_summary["mitigated_accuracy"] - mit_summary["baseline_accuracy"]
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Equalized Odds Diff (After)", f"{mit_summary['mitigated_eo_diff']:.3f}", delta=f"{eo_delta:+.3f} vs baseline", delta_color="inverse")
+        m2.metric("Demographic Parity Diff (After)", f"{mit_summary['mitigated_dp_diff']:.3f}", delta=f"{dp_delta:+.3f} vs baseline", delta_color="inverse")
+        m3.metric("Demographic Parity Ratio (After)", f"{mit_summary['mitigated_dp_ratio']:.3f}")
+        m4.metric("Model Accuracy (After)", f"{mit_summary['mitigated_accuracy']:.1%}", delta=f"{acc_delta:+.1%} fairness-accuracy trade-off")
+
+        st.divider()
+
+        metric_to_compare = st.selectbox(
+            "Select Metric to Compare Before vs. After Mitigation:",
+            ["False Positive Rate", "False Negative Rate", "True Positive Rate", "Selection Rate", "Accuracy"],
+            index=0,
+        )
+
+        comp_chart = (
+            alt.Chart(mit_df)
+            .mark_bar()
+            .encode(
+                x=alt.X("customer_race:N", title="Customer Race"),
+                y=alt.Y(f"{metric_to_compare}:Q", title=metric_to_compare, axis=alt.Axis(format=".0%")),
+                color=alt.Color("Stage:N", scale=alt.Scale(range=["#E53935", "#1E88E5"]), title="Model Stage"),
+                xOffset=alt.XOffset("Stage:N"),
+                tooltip=["customer_race:N", "Stage:N", alt.Tooltip(f"{metric_to_compare}:Q", format=".1%")],
+            )
+            .properties(height=380, title=f"{metric_to_compare} by Customer Race: Unmitigated vs. ThresholdOptimizer")
+        )
+        st.altair_chart(comp_chart, use_container_width=True)
+
+        st.markdown("**Full Before-and-After Comparison Table**")
+        st.dataframe(mit_df, use_container_width=True, hide_index=True)
+
+# ==================== TAB 3: PRESIDIO ====================
+with tab3:
+    st.subheader("PII & Quasi-Identifier Detection Audit")
+    st.markdown("Presidio scanned structured fields and transaction logs to identify direct identifiers and high-risk geographic/demographic proxies.")
+
+    p1, p2 = st.columns([1, 1.3])
+    with p1:
+        st.markdown("**Column-Level Leakage Summary**")
+        st.dataframe(presidio_summary, use_container_width=True, hide_index=True)
+
+    with p2:
+        st.markdown("**Mean Price Markup ($) by 5-Digit Driver's License ZIP (Geographic Proxy)**")
+        zip_summary = (
+            presidio_rows.groupby("drivers_license_zip")
+            .agg(
+                Transactions=("final_sale_price", "count"),
+                Avg_MSRP=("vehicle_msrp", "mean"),
+                Avg_Sale_Price=("final_sale_price", "mean"),
+            )
+            .reset_index()
+        )
+        zip_summary["Avg Markup ($)"] = zip_summary["Avg_Sale_Price"] - zip_summary["Avg_MSRP"]
+        zip_summary["drivers_license_zip"] = zip_summary["drivers_license_zip"].astype(str)
+        zip_chart_df = zip_summary.set_index("drivers_license_zip")[["Avg Markup ($)"]]
+        st.bar_chart(zip_chart_df)
+
+    st.markdown("**Redacted Transaction Audit Log (Safe for Public Dashboard Display)**")
+    selected_cat = st.multiselect(
+        "Filter by Vehicle Category:",
+        options=sorted(presidio_rows["vehicle_category"].unique()),
+        default=sorted(presidio_rows["vehicle_category"].unique()),
+    )
+    filtered_rows = presidio_rows[presidio_rows["vehicle_category"].isin(selected_cat)]
+    st.dataframe(
+        filtered_rows[["anonymized_audit_text", "pii_entity_count", "detected_entities"]].head(50),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+# ==================== TAB 4: SHAP ====================
+with tab4:
+    st.subheader("Model Explainability & Proxy Feature Attribution")
+    st.markdown("Global and local SHAP values show which features push the model toward predicting Over-MSRP.")
+
+    st.markdown("**SHAP Summary Beeswarm Plot (500-Row Audit Sample)**")
+    st.caption("Each dot is one transaction: right pushes Over-MSRP higher, left lower; color shows feature value (blue = low, red = high).")
+
+    beeswarm_df, feature_order = build_beeswarm_df(shap_imp, shap_details)
+
+    zero_rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="gray", strokeDash=[4, 4]).encode(x="x:Q")
+
+    beeswarm_points = (
+        alt.Chart(beeswarm_df)
+        .mark_circle(size=32, opacity=0.75)
+        .encode(
+            x=alt.X("SHAP Value:Q", title="SHAP Value (Impact on Over-MSRP Prediction)"),
+            y=alt.Y("Feature:N", sort=feature_order, title=None),
+            yOffset=alt.YOffset("Jitter:Q"),
+            color=alt.Color(
+                "Normalized Value:Q",
+                scale=alt.Scale(domain=[0, 0.5, 1], range=["#1E88E5", "#9C27B0", "#FF0D57"]),
+                legend=alt.Legend(title="Feature Value (Low -> High)"),
+            ),
+            tooltip=["Feature:N", "Raw Feature Value:Q", alt.Tooltip("SHAP Value:Q", format=".4f")],
+        )
+        .properties(height=420)
+    )
+
+    st.altair_chart(zero_rule + beeswarm_points, use_container_width=True)
+
+    st.divider()
+
+    s1, s2 = st.columns(2)
+    with s1:
+        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
+        shap_chart_df = shap_imp.set_index("Feature")[["Mean |SHAP Value|"]]
+        st.bar_chart(shap_chart_df, horizontal=True)
+
+    with s2:
+        top_features = shap_imp["Feature"].tolist()
+        chosen_feat = st.selectbox("Inspect Feature Impact vs. SHAP Value:", top_features, index=0)
+        shap_col = f"shap_{chosen_feat}"
+
+        st.markdown(f"**SHAP Dependence: {chosen_feat} colored by Customer Race**")
+        st.scatter_chart(
+            shap_details,
+            x=chosen_feat,
+            y=shap_col,
+            color="customer_race",
+        )
