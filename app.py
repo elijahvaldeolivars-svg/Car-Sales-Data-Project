@@ -28,7 +28,7 @@ def resolve_path(filename: str) -> str:
                 f.startswith(stem) and f.endswith(ext)
             ):
                 return os.path.join(root, f)
-    raise FileNotFoundError(f"Missing {filename}")
+    raise FileNotFoundError("Missing " + filename)
 
 
 @st.cache_data
@@ -104,11 +104,11 @@ def apply_presidio_operator(row, operator: str) -> str:
         hs = hashlib.sha256(sale_val.encode()).hexdigest()[:10]
         hz = hashlib.sha256(zip_val.encode()).hexdigest()[:10]
         hr = hashlib.sha256(race_val.encode()).hexdigest()[:10]
-        out = text.replace("<SALE_RECORD_ID>", f"sha256:{hs}")
+        out = text.replace("<SALE_RECORD_ID>", "sha256:" + hs)
         out = out.replace("<DATE_TIME>", "sha256:time")
-        out = out.replace("<US_ZIP_CODE>", f"sha256:{hz}")
-        out = out.replace("<NRP>", f"sha256:{hr}")
-        out = out.replace(race_val, f"sha256:{hr}")
+        out = out.replace("<US_ZIP_CODE>", "sha256:" + hz)
+        out = out.replace("<NRP>", "sha256:" + hr)
+        out = out.replace(race_val, "sha256:" + hr)
         return out
 
     return text
@@ -119,7 +119,7 @@ def build_beeswarm_df(shap_imp, shap_details):
     rng = np.random.default_rng(42)
     records = []
     for feat in feature_order:
-        scol = f"shap_{feat}"
+        scol = "shap_" + feat
         if scol not in shap_details.columns:
             continue
         s_vals = shap_details[scol].astype(float).values
@@ -249,7 +249,6 @@ def build_enriched_audit_df(presidio_rows, shap_details):
         ).astype(str)
         slice_cols.append("Dealer Touchpoints")
 
-    # Fallback: add any remaining categorical columns
     skip = {
         "sale_id",
         "anonymized_audit_text",
@@ -288,7 +287,7 @@ try:
         mit_err,
     ) = load_artifacts()
 except Exception as e:
-    st.error(f"Missing or unreadable artifact file: {e}")
+    st.error("Missing or unreadable artifact file: " + str(e))
     st.stop()
 
 enriched_df, nonsens_options = build_enriched_audit_df(
@@ -382,7 +381,9 @@ with tab1:
         c1, c2 = st.columns(2)
         with c1:
             st.markdown(
-                f"**Actual vs. Predicted Over-MSRP ({group_choice})**"
+                "**Actual vs. Predicted Over-MSRP ("
+                + group_choice
+                + ")**"
             )
             rcols = [
                 "Actual Over-MSRP Rate",
@@ -392,7 +393,7 @@ with tab1:
 
         with c2:
             st.markdown(
-                f"**Mean Dollar Markup ($) ({group_choice})**"
+                "**Mean Dollar Markup ($) (" + group_choice + ")**"
             )
             st.bar_chart(
                 active_df.set_index(group_col)[
@@ -426,7 +427,9 @@ with tab1:
             )
             st.info(info_msg)
 
-        st.markdown(f"**Detailed Group Metrics ({group_choice})**")
+        st.markdown(
+            "**Detailed Group Metrics (" + group_choice + ")**"
+        )
         st.dataframe(
             active_df, use_container_width=True, hide_index=True
         )
@@ -468,14 +471,14 @@ with tab1:
         )
 
         k1, k2, k3 = st.columns(3)
-        k1.metric("Groups Compared", f"{len(summary_ns)}")
+        k1.metric("Groups Compared", str(len(summary_ns)))
         k2.metric("Over-MSRP Rate Spread", f"{rgap:.1%}")
         k3.metric("Mean Markup Spread", f"${mgap:,.0f}")
 
         c1, c2 = st.columns(2)
         with c1:
             st.markdown(
-                f"**Actual Over-MSRP Rate by {group_choice}**"
+                "**Actual Over-MSRP Rate by " + group_choice + "**"
             )
             st.bar_chart(
                 summary_ns.set_index(group_col)[
@@ -485,7 +488,9 @@ with tab1:
 
         with c2:
             st.markdown(
-                f"**Mean Dollar Markup ($) by {group_choice}**"
+                "**Mean Dollar Markup ($) by "
+                + group_choice
+                + "**"
             )
             st.bar_chart(
                 summary_ns.set_index(group_col)[
@@ -495,7 +500,9 @@ with tab1:
 
         if "customer_race" in clean_ns.columns:
             st.markdown(
-                f"**Racial Share Inside Each {group_choice} Group**"
+                "**Racial Share Inside Each "
+                + group_choice
+                + " Group**"
             )
             comp_df = (
                 clean_ns.groupby(
@@ -504,26 +511,21 @@ with tab1:
                 .size()
                 .reset_index(name="Count")
             )
+            cx = alt.X(group_col + ":N", title=group_choice)
+            cy = alt.Y(
+                "Count:Q",
+                stack="normalize",
+                axis=alt.Axis(format="%"),
+                title="Share of Buyers (%)",
+            )
+            cc = alt.Color(
+                "customer_race:N", title="Customer Race"
+            )
+            ct = [group_col + ":N", "customer_race:N", "Count:Q"]
             comp_chart = (
                 alt.Chart(comp_df)
                 .mark_bar()
-                .encode(
-                    x=alt.X(f"{group_col}:N", title=group_choice),
-                    y=alt.Y(
-                        "Count:Q",
-                        stack="normalize",
-                        axis=alt.Axis(format="%"),
-                        title="Share of Buyers (%)",
-                    ),
-                    color=alt.Color(
-                        "customer_race:N", title="Customer Race"
-                    ),
-                    tooltip=[
-                        f"{group_col}:N",
-                        "customer_race:N",
-                        "Count:Q",
-                    ],
-                )
+                .encode(x=cx, y=cy, color=cc, tooltip=ct)
                 .properties(height=280)
             )
             st.altair_chart(comp_chart, use_container_width=True)
@@ -536,7 +538,9 @@ with tab1:
             "Median Dollar Markup ($)",
         ]
         st.markdown(
-            f"**Detailed Non-Sensitive Breakdown ({group_choice})**"
+            "**Detailed Non-Sensitive Breakdown ("
+            + group_choice
+            + ")**"
         )
         st.dataframe(
             summary_ns[show_cols],
@@ -572,20 +576,19 @@ with tab1:
             .size()
             .reset_index(name="Transactions")
         )
+        zx = alt.X("ZIP:N", title="Driver's License ZIP")
+        zy = alt.Y(
+            "Transactions:Q",
+            stack="normalize",
+            axis=alt.Axis(format="%"),
+            title="Group Share (%)",
+        )
+        zc = alt.Color(rc_group + ":N", title=rc_label)
+        zt = ["ZIP:N", rc_group + ":N", "Transactions:Q"]
         zip_bar = (
             alt.Chart(zip_counts)
             .mark_bar()
-            .encode(
-                x=alt.X("ZIP:N", title="Driver's License ZIP"),
-                y=alt.Y(
-                    "Transactions:Q",
-                    stack="normalize",
-                    axis=alt.Axis(format="%"),
-                    title="Group Share (%)",
-                ),
-                color=alt.Color(f"{rc_group}:N", title=rc_label),
-                tooltip=["ZIP:N", f"{rc_group}:N", "Transactions:Q"],
-            )
+            .encode(x=zx, y=zy, color=zc, tooltip=zt)
             .properties(height=320)
         )
         st.altair_chart(zip_bar, use_container_width=True)
@@ -614,10 +617,346 @@ with tab1:
             if rc_group in shap_details.columns
             else "customer_race"
         )
+        bx = alt.X(bgrp + ":N", title=rc_label)
+        by = alt.Y(
+            chosen_proxy + ":Q",
+            title=chosen_proxy,
+            scale=alt.Scale(zero=False),
+        )
+        bc = alt.Color(bgrp + ":N", legend=None)
         proxy_box = (
             alt.Chart(shap_details)
             .mark_boxplot(extent="min-max")
+            .encode(x=bx, y=by, color=bc)
+            .properties(height=280)
+        )
+        st.altair_chart(proxy_box, use_container_width=True)
+
+# ==================== TAB 2: THRESHOLD OPTIMIZER ====================
+with tab2:
+    st.subheader(
+        "Post-Processing Mitigation with `ThresholdOptimizer`"
+    )
+    st.markdown(
+        "`ThresholdOptimizer` learns group-specific thresholds "
+        "to equalize TPR and FPR (`equalized_odds`)."
+    )
+
+    if mit_df is None or mit_summary is None:
+        st.warning("Mitigation load status: " + str(mit_err))
+    else:
+        eo_delta = (
+            mit_summary["mitigated_eo_diff"]
+            - mit_summary["baseline_eo_diff"]
+        )
+        dp_delta = (
+            mit_summary["mitigated_dp_diff"]
+            - mit_summary["baseline_dp_diff"]
+        )
+        acc_delta = (
+            mit_summary["mitigated_accuracy"]
+            - mit_summary["baseline_accuracy"]
+        )
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(
+            "Equalized Odds Diff (After)",
+            f"{mit_summary['mitigated_eo_diff']:.3f}",
+            delta=f"{eo_delta:+.3f} vs baseline",
+            delta_color="inverse",
+        )
+        m2.metric(
+            "Demographic Parity Diff (After)",
+            f"{mit_summary['mitigated_dp_diff']:.3f}",
+            delta=f"{dp_delta:+.3f} vs baseline",
+            delta_color="inverse",
+        )
+        m3.metric(
+            "Demographic Parity Ratio (After)",
+            f"{mit_summary['mitigated_dp_ratio']:.3f}",
+        )
+        m4.metric(
+            "Model Accuracy (After)",
+            f"{mit_summary['mitigated_accuracy']:.1%}",
+            delta=f"{acc_delta:+.1%} trade-off",
+        )
+
+        st.divider()
+
+        metric_to_compare = st.selectbox(
+            "Select Metric to Compare Before vs. After:",
+            [
+                "False Positive Rate",
+                "False Negative Rate",
+                "True Positive Rate",
+                "Selection Rate",
+                "Accuracy",
+            ],
+            index=0,
+        )
+
+        mx = alt.X("customer_race:N", title="Customer Race")
+        my = alt.Y(
+            metric_to_compare + ":Q",
+            title=metric_to_compare,
+            axis=alt.Axis(format=".0%"),
+        )
+        mc = alt.Color(
+            "Stage:N",
+            scale=alt.Scale(range=["#E53935", "#1E88E5"]),
+            title="Model Stage",
+        )
+        mt = [
+            "customer_race:N",
+            "Stage:N",
+            alt.Tooltip(metric_to_compare + ":Q", format=".1%"),
+        ]
+        comp_chart = (
+            alt.Chart(mit_df)
+            .mark_bar()
             .encode(
-x=alt.X(
-                 rc_group + ":N", title=rc_label
-             ),
+                x=mx,
+                y=my,
+                color=mc,
+                xOffset=alt.XOffset("Stage:N"),
+                tooltip=mt,
+            )
+            .properties(
+                height=380,
+                title=metric_to_compare + ": Before vs. After",
+            )
+        )
+        st.altair_chart(comp_chart, use_container_width=True)
+
+        st.markdown("**Full Before-and-After Comparison Table**")
+        st.dataframe(
+            mit_df, use_container_width=True, hide_index=True
+        )
+
+# ==================== TAB 3: PRESIDIO ====================
+with tab3:
+    st.subheader("PII & Quasi-Identifier Detection Audit")
+    st.markdown(
+        "Presidio scanned structured fields and logs to flag "
+        "direct identifiers and geographic/demographic proxies."
+    )
+
+    p1, p2 = st.columns([1, 1.3])
+    with p1:
+        st.markdown("**Column-Level Leakage Summary**")
+        st.dataframe(
+            presidio_summary,
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    with p2:
+        st.markdown(
+            "**Mean Price Markup ($) by Driver's License ZIP**"
+        )
+        zip_sum = (
+            presidio_rows.groupby("drivers_license_zip")
+            .agg(
+                Transactions=("final_sale_price", "count"),
+                Avg_MSRP=("vehicle_msrp", "mean"),
+                Avg_Sale=("final_sale_price", "mean"),
+            )
+            .reset_index()
+        )
+        zip_sum["Avg Markup ($)"] = (
+            zip_sum["Avg_Sale"] - zip_sum["Avg_MSRP"]
+        )
+        zip_sum["drivers_license_zip"] = zip_sum[
+            "drivers_license_zip"
+        ].astype(str)
+        st.bar_chart(
+            zip_sum.set_index("drivers_license_zip")[
+                ["Avg Markup ($)"]
+            ]
+        )
+
+    st.divider()
+    st.subheader("Interactive Presidio Anonymization Sandbox")
+    st.markdown(
+        "Switch between Presidio anonymization operators to see "
+        "how PII and proxies transform behind the scenes."
+    )
+
+    ctrl1, ctrl2 = st.columns([1.2, 1])
+    with ctrl1:
+        operator_choice = st.radio(
+            "Select Presidio Anonymization Operator:",
+            [
+                "Replace (<ENTITY_TYPE>)",
+                "Redact ([REDACTED])",
+                "Mask (****)",
+                "Hash (SHA-256)",
+            ],
+            horizontal=True,
+        )
+
+    with ctrl2:
+        all_cats = sorted(
+            presidio_rows["vehicle_category"].unique()
+        )
+        selected_cat = st.multiselect(
+            "Filter by Vehicle Category:",
+            options=all_cats,
+            default=all_cats,
+        )
+
+    op_notes = {
+        "Replace (<ENTITY_TYPE>)": (
+            "**Replace (`<ENTITY_TYPE>`):** Swaps each secret "
+            "with its category tag without revealing the value."
+        ),
+        "Redact ([REDACTED])": (
+            "**Redact (`[REDACTED]`):** Blacks out every clue, "
+            "leaving zero hints about entity type or length."
+        ),
+        "Mask (****)": (
+            "**Mask (`****`):** Hides characters with stars while "
+            "keeping a partial prefix (e.g., `90***`)."
+        ),
+        "Hash (SHA-256)": (
+            "**Hash (`SHA-256`):** Turns values into scrambled "
+            "fingerprints so analysts can link repeat buyers."
+        ),
+    }
+    st.info(op_notes[operator_choice])
+
+    filtered_rows = (
+        presidio_rows[
+            presidio_rows["vehicle_category"].isin(selected_cat)
+        ]
+        .head(50)
+        .copy()
+    )
+
+    filtered_rows["Transformed Audit Log"] = filtered_rows.apply(
+        lambda r: apply_presidio_operator(r, operator_choice),
+        axis=1,
+    )
+
+    dcols = [
+        "Transformed Audit Log",
+        "pii_entity_count",
+        "detected_entities",
+    ]
+    st.dataframe(
+        filtered_rows[dcols],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+# ==================== TAB 4: SHAP ====================
+with tab4:
+    st.subheader(
+        "Model Explainability: Sensitive vs. Non-Sensitive Impact"
+    )
+    st.markdown(
+        "Even though **Race** and **Gender** were removed before "
+        "training, SHAP reveals how **Proxy** and **Non-Sensitive** "
+        "features carry group differences into predictions."
+    )
+
+    shap_df = shap_details.copy()
+    if (
+        "customer_gender" not in shap_df.columns
+        and "customer_gender" in presidio_rows.columns
+        and len(presidio_rows) >= len(shap_df)
+    ):
+        shap_df["customer_gender"] = (
+            presidio_rows["customer_gender"]
+            .iloc[: len(shap_df)]
+            .values
+        )
+
+    avail_sens = []
+    if "customer_race" in shap_df.columns:
+        avail_sens.append("Customer Race")
+    if "customer_gender" in shap_df.columns:
+        avail_sens.append("Customer Gender")
+
+    shap_cols = [
+        c
+        for c in shap_df.columns
+        if c.startswith("shap_")
+        and pd.api.types.is_numeric_dtype(shap_df[c])
+    ]
+
+    if avail_sens and shap_cols:
+        st.markdown(
+            "**1. Sensitive Group Impact (via Proxy SHAP)**"
+        )
+        sg1, sg2 = st.columns([1, 2])
+        with sg1:
+            sens_attr = st.radio(
+                "Select Sensitive Attribute:",
+                avail_sens,
+                horizontal=True,
+            )
+            sens_col = (
+                "customer_race"
+                if sens_attr == "Customer Race"
+                else "customer_gender"
+            )
+            feat_opts = [
+                "All Features Combined (Net SHAP Push)"
+            ] + [c.replace("shap_", "") for c in shap_cols]
+            sel_driver = st.selectbox(
+                "Measure SHAP Push Through:",
+                feat_opts,
+                index=0,
+            )
+            st.caption(
+                "Positive (+) pushes toward Over-MSRP; "
+                "negative (-) pushes toward a fair price."
+            )
+
+        with sg2:
+            if (
+                sel_driver
+                == "All Features Combined (Net SHAP Push)"
+            ):
+                shap_df["Net_SHAP"] = shap_df[shap_cols].sum(
+                    axis=1
+                )
+                ylabel = "Avg Net SHAP Push"
+            else:
+                shap_df["Net_SHAP"] = shap_df[
+                    "shap_" + sel_driver
+                ]
+                ylabel = "Avg SHAP Push (" + sel_driver + ")"
+
+            grp_shap = (
+                shap_df.groupby(sens_col)["Net_SHAP"]
+                .mean()
+                .reset_index()
+            )
+            grp_shap["Direction"] = np.where(
+                grp_shap["Net_SHAP"] >= 0,
+                "Pushes Over-MSRP (+)",
+                "Pushes Fair Price (-)",
+            )
+
+            sx = alt.X(sens_col + ":N", title=sens_attr)
+            sy = alt.Y("Net_SHAP:Q", title=ylabel)
+            sc = alt.Color(
+                "Direction:N",
+                scale=alt.Scale(
+                    domain=[
+                        "Pushes Over-MSRP (+)",
+                        "Pushes Fair Price (-)",
+                    ],
+                    range=["#E53935", "#1E88E5"],
+                ),
+            )
+            st_tip = [
+                sens_col + ":N",
+                alt.Tooltip("Net_SHAP:Q", format="+.4f"),
+            ]
+            sens_bar = (
+                alt.Chart(grp_shap)
+                .mark_bar()
+                .encode(x
