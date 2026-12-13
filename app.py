@@ -146,6 +146,17 @@ def build_beeswarm_df(shap_imp, shap_details):
     return pd.DataFrame(records), feature_order
 
 
+def classify_feature_type(feat_name: str) -> str:
+    proxies = {
+        "drivers_license_zip",
+        "credit_score",
+        "annual_income",
+    }
+    if feat_name in proxies:
+        return "Proxy (Indirect Sensitive)"
+    return "Non-Sensitive (Operational)"
+
+
 st.title("🚗 Car Dataset Bias, Privacy & Explainability Audit")
 st.caption(
     "Governance audit across 10,000 synthetic vehicle transactions "
@@ -245,7 +256,7 @@ with tab1:
 
     st.divider()
     st.markdown(
-        f"**False Positive (FPR) vs. False Negative Rate (FNR)**"
+        "**False Positive (FPR) vs. False Negative Rate (FNR)**"
     )
     err1, err2 = st.columns([1.4, 1])
     with err1:
@@ -274,7 +285,7 @@ with tab1:
     rc1, rc2 = st.columns(2)
     with rc1:
         st.markdown(
-            f"**Mechanism A: Geographic Redlining (`drivers_license_zip`)**"
+            "**Mechanism A: Geographic Redlining (`drivers_license_zip`)**"
         )
         zip_group_counts = (
             presidio_rows.assign(
@@ -304,7 +315,7 @@ with tab1:
 
     with rc2:
         st.markdown(
-            f"**Mechanism B: Financial & Behavioral Proxy Distributions**"
+            "**Mechanism B: Financial & Behavioral Proxy Distributions**"
         )
         all_proxies = [
             "annual_income",
@@ -542,82 +553,4 @@ with tab3:
         hide_index=True,
     )
 
-# ==================== TAB 4: SHAP ====================
-with tab4:
-    st.subheader("Model Explainability & Proxy Feature Attribution")
-    st.markdown(
-        "Global and local SHAP values show which features push the "
-        "model toward predicting Over-MSRP."
-    )
-
-    st.markdown("**SHAP Summary Beeswarm Plot (500-Row Audit Sample)**")
-    st.caption(
-        "Each dot is one transaction: right pushes Over-MSRP higher, "
-        "left lower; color shows feature value (blue = low, red = high)."
-    )
-
-    beeswarm_df, feature_order = build_beeswarm_df(shap_imp, shap_details)
-
-    zero_rule = (
-        alt.Chart(pd.DataFrame({"x": [0]}))
-        .mark_rule(color="gray", strokeDash=[4, 4])
-        .encode(x="x:Q")
-    )
-
-    beeswarm_points = (
-        alt.Chart(beeswarm_df)
-        .mark_circle(size=32, opacity=0.75)
-        .encode(
-            x=alt.X(
-                "SHAP Value:Q",
-                title="SHAP Value (Impact on Over-MSRP Prediction)",
-            ),
-            y=alt.Y("Feature:N", sort=feature_order, title=None),
-            yOffset=alt.YOffset("Jitter:Q"),
-            color=alt.Color(
-                "Normalized Value:Q",
-                scale=alt.Scale(
-                    domain=[0, 0.5, 1],
-                    range=["#1E88E5", "#9C27B0", "#FF0D57"],
-                ),
-                legend=alt.Legend(title="Feature Value (Low -> High)"),
-            ),
-            tooltip=[
-                "Feature:N",
-                "Raw Feature Value:Q",
-                alt.Tooltip("SHAP Value:Q", format=".4f"),
-            ],
-        )
-        .properties(height=420)
-    )
-
-    st.altair_chart(zero_rule + beeswarm_points, use_container_width=True)
-
-    st.divider()
-
-    s1, s2 = st.columns(2)
-    with s1:
-        st.markdown("**Global Feature Importance (Mean |SHAP Value|)**")
-        shap_chart_df = shap_imp.set_index("Feature")[
-            ["Mean |SHAP Value|"]
-        ]
-        st.bar_chart(shap_chart_df, horizontal=True)
-
-    with s2:
-        top_features = shap_imp["Feature"].tolist()
-        chosen_feat = st.selectbox(
-            "Inspect Feature Impact vs. SHAP Value:",
-            top_features,
-            index=0,
-        )
-        shap_col = f"shap_{chosen_feat}"
-
-        st.markdown(
-            f"**SHAP Dependence: {chosen_feat} colored by Customer Race**"
-        )
-        st.scatter_chart(
-            shap_details,
-            x=chosen_feat,
-            y=shap_col,
-            color="customer_race",
-        )
+#
