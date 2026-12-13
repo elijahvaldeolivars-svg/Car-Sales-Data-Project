@@ -618,4 +618,6 @@ with tab1:
             alt.Chart(shap_details)
             .mark_boxplot(extent="min-max")
             .encode(
-                x=alt.X(f
+x=alt.X(
+                 rc_group + ":N", title=rc_label
+             ),
