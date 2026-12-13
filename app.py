@@ -401,5 +401,10 @@ with tab1:
                 st.bar_chart(err_chart_df)
 
         with err2:
-            st.info(
-                "**How to Read These Error Rates:**\n"
+         info_msg = (
+             "**Error Rates Guide:**\n"
+             "- **FPR:** Falsely flagged Over-MSRP.\n"
+             "- **FNR:** Missed Over-MSRP.\n"
+             "- **EO Gap:** Max group FPR/TPR gap."
+         )
+         st.info(info_msg)
