@@ -553,4 +553,341 @@ with tab3:
         hide_index=True,
     )
 
-#
+# ==================== TAB 4: SHAP ====================
+with tab4:
+    st.subheader("Model Explainability: Sensitive vs. Non-Sensitive Impact")
+    st.markdown(
+        "Even though **Race** and **Gender** were removed before "
+        "training, SHAP reveals how **Proxy** and **Non-Sensitive** "
+        "features carry group differences into predictions."
+    )
+
+    shap_df = shap_details.copy()
+    if (
+        "customer_gender" not in shap_df.columns
+        and "customer_gender" in presidio_rows.columns
+        and len(presidio_rows) >= len(shap_df)
+    ):
+        shap_df["customer_gender"] = (
+            presidio_rows["customer_gender"]
+            .iloc[: len(shap_df)]
+            .values
+        )
+
+    avail_sens = []
+    if "customer_race" in shap_df.columns:
+        avail_sens.append("Customer Race")
+    if "customer_gender" in shap_df.columns:
+        avail_sens.append("Customer Gender")
+
+    shap_cols = [
+        c
+        for c in shap_df.columns
+        if c.startswith("shap_")
+        and pd.api.types.is_numeric_dtype(shap_df[c])
+    ]
+
+    # --- SECTION 1: SENSITIVE GROUP ATTRIBUTION ---
+    if avail_sens and shap_cols:
+        st.markdown(
+            "**1. Sensitive Group Impact (Race & Gender via Proxy SHAP)**"
+        )
+        sg1, sg2 = st.columns([1, 2])
+        with sg1:
+            sens_attr = st.radio(
+                "Select Sensitive Attribute to Audit:",
+                avail_sens,
+                horizontal=True,
+            )
+            sens_col = (
+                "customer_race"
+                if sens_attr == "Customer Race"
+                else "customer_gender"
+            )
+
+            feat_options = ["All Features Combined (Net SHAP Push)"] + [
+                c.replace("shap_", "") for c in shap_cols
+            ]
+            selected_driver = st.selectbox(
+                "Measure SHAP Push Through:",
+                feat_options,
+                index=0,
+            )
+            st.caption(
+                "Positive bars (+) push toward Over-MSRP; "
+                "negative bars (-) push toward a fair price."
+            )
+
+        with sg2:
+            if selected_driver == "All Features Combined (Net SHAP Push)":
+                shap_df["Net_SHAP"] = shap_df[shap_cols].sum(axis=1)
+                y_label = "Avg Net SHAP Push"
+            else:
+                shap_df["Net_SHAP"] = shap_df[f"shap_{selected_driver}"]
+                y_label = f"Avg SHAP Push ({selected_driver})"
+
+            group_shap = (
+                shap_df.groupby(sens_col)["Net_SHAP"]
+                .mean()
+                .reset_index()
+            )
+            group_shap["Direction"] = np.where(
+                group_shap["Net_SHAP"] >= 0,
+                "Pushes Over-MSRP (+)",
+                "Pushes Fair Price (-)",
+            )
+
+            sens_bar = (
+                alt.Chart(group_shap)
+                .mark_bar()
+                .encode(
+                    x=alt.X(f"{sens_col}:N", title=sens_attr),
+                    y=alt.Y("Net_SHAP:Q", title=y_label),
+                    color=alt.Color(
+                        "Direction:N",
+                        scale=alt.Scale(
+                            domain=[
+                                "Pushes Over-MSRP (+)",
+                                "Pushes Fair Price (-)",
+                            ],
+                            range=["#E53935", "#1E88E5"],
+                        ),
+                    ),
+                    tooltip=[
+                        f"{sens_col}:N",
+                        alt.Tooltip("Net_SHAP:Q", format="+.4f"),
+                    ],
+                )
+                .properties(height=260)
+            )
+            st.altair_chart(sens_bar, use_container_width=True)
+
+        st.divider()
+
+    # --- SECTION 2: INTERACTIVE WHAT-IF LIKELIHOOD SCALE ---
+    st.markdown(
+        "**2. Interactive 'What-If' Likelihood Scale**"
+    )
+    st.caption(
+        "Adjust sliders to test how Sensitive vs. Non-Sensitive "
+        "features shift the Over-MSRP likelihood."
+    )
+
+    sim1, sim2, sim3 = st.columns([1, 1.2, 1])
+
+    with sim1:
+        st.markdown("**Sensitive Attributes (Audit Keys)**")
+        if "customer_race" in shap_df.columns:
+            race_opts = sorted(
+                shap_df["customer_race"].dropna().unique().tolist()
+            )
+            sim_race = st.selectbox("Customer Race:", race_opts, index=0)
+        else:
+            sim_race = None
+
+        if "customer_gender" in shap_df.columns:
+            gen_opts = sorted(
+                shap_df["customer_gender"].dropna().unique().tolist()
+            )
+            sim_gender = st.selectbox(
+                "Customer Gender:", gen_opts, index=0
+            )
+        else:
+            sim_gender = None
+
+        st.info(
+            "Race & Gender were excluded from training, so changing "
+            "them directly adds **0.0%** unless correlated proxies "
+            "(like credit or ZIP) shift with them."
+        )
+
+    with sim2:
+        st.markdown("**Non-Sensitive & Proxy Sliders**")
+        num_sliders = {}
+        slider_specs = [
+            ("credit_score", "Credit Score (Proxy)"),
+            ("annual_income", "Annual Income $ (Proxy)"),
+            ("vehicle_msrp", "Vehicle MSRP $ (Non-Sensitive)"),
+            ("shopping_duration_days", "Shopping Days (Non-Sensitive)"),
+            ("touchpoints_count", "Dealer Touchpoints (Non-Sensitive)"),
+        ]
+        for col_name, label in slider_specs:
+            if (
+                col_name in shap_df.columns
+                and pd.api.types.is_numeric_dtype(shap_df[col_name])
+            ):
+                c_min = float(shap_df[col_name].min())
+                c_max = float(shap_df[col_name].max())
+                c_med = float(shap_df[col_name].median())
+                if c_max > c_min:
+                    num_sliders[col_name] = st.slider(
+                        label,
+                        min_value=int(c_min),
+                        max_value=int(c_max),
+                        value=int(c_med),
+                    )
+
+    with sim3:
+        st.markdown("**Predicted Over-MSRP Likelihood**")
+        base_rate = float(metrics["overall_over_msrp_rate"])
+        base_logit = float(np.log(base_rate / (1.0 - base_rate)))
+
+        total_shap_shift = 0.0
+        for col_name, user_val in num_sliders.items():
+            shap_col = f"shap_{col_name}"
+            if shap_col in shap_df.columns:
+                x_vals = shap_df[col_name].astype(float).values
+                y_vals = shap_df[shap_col].astype(float).values
+                if np.std(x_vals) > 0:
+                    slope, intercept = np.polyfit(x_vals, y_vals, 1)
+                    total_shap_shift += float(
+                        slope * user_val + intercept
+                    )
+
+        grp_mask = pd.Series(True, index=shap_df.index)
+        if sim_race is not None and "customer_race" in shap_df.columns:
+            grp_mask = grp_mask & (shap_df["customer_race"] == sim_race)
+        if (
+            sim_gender is not None
+            and "customer_gender" in shap_df.columns
+        ):
+            grp_mask = grp_mask & (
+                shap_df["customer_gender"] == sim_gender
+            )
+
+        if grp_mask.sum() > 0 and shap_cols:
+            group_proxy_bias = (
+                float(shap_df.loc[grp_mask, shap_cols].sum(axis=1).mean())
+                * 0.25
+            )
+        else:
+            group_proxy_bias = 0.0
+
+        include_proxy_link = st.checkbox(
+            "Include real-world proxy link for selected Race/Gender",
+            value=True,
+        )
+        applied_group_shift = (
+            group_proxy_bias if include_proxy_link else 0.0
+        )
+
+        final_logit = base_logit + total_shap_shift + applied_group_shift
+        pred_prob = float(1.0 / (1.0 + np.exp(-final_logit)))
+        delta_pct = (pred_prob - base_rate) * 100.0
+
+        st.metric(
+            "Over-MSRP Likelihood",
+            f"{pred_prob:.1%}",
+            delta=f"{delta_pct:+.1f}% vs {base_rate:.1%} baseline",
+            delta_color="inverse",
+        )
+        st.progress(min(max(pred_prob, 0.0), 1.0))
+
+        st.write(
+            f"- **Baseline Rate:** `{base_rate:.1%}`\n"
+            f"- **Non-Sensitive/Proxy Shift:** `{total_shap_shift:+.3f}`\n"
+            f"- **Group Proxy Link:** `{applied_group_shift:+.3f}`"
+        )
+
+    st.divider()
+
+    # --- SECTION 3: BEESWARM ---
+    st.markdown("**3. SHAP Summary Beeswarm Plot (500-Row Audit Sample)**")
+    st.caption(
+        "Each dot is one transaction: right pushes Over-MSRP higher, "
+        "left lower; color shows feature value (blue = low, red = high)."
+    )
+
+    beeswarm_df, feature_order = build_beeswarm_df(shap_imp, shap_df)
+
+    zero_rule = (
+        alt.Chart(pd.DataFrame({"x": [0]}))
+        .mark_rule(color="gray", strokeDash=[4, 4])
+        .encode(x="x:Q")
+    )
+
+    beeswarm_points = (
+        alt.Chart(beeswarm_df)
+        .mark_circle(size=32, opacity=0.75)
+        .encode(
+            x=alt.X(
+                "SHAP Value:Q",
+                title="SHAP Value (Impact on Over-MSRP Prediction)",
+            ),
+            y=alt.Y("Feature:N", sort=feature_order, title=None),
+            yOffset=alt.YOffset("Jitter:Q"),
+            color=alt.Color(
+                "Normalized Value:Q",
+                scale=alt.Scale(
+                    domain=[0, 0.5, 1],
+                    range=["#1E88E5", "#9C27B0", "#FF0D57"],
+                ),
+                legend=alt.Legend(title="Feature Value (Low -> High)"),
+            ),
+            tooltip=[
+                "Feature:N",
+                "Raw Feature Value:Q",
+                alt.Tooltip("SHAP Value:Q", format=".4f"),
+            ],
+        )
+        .properties(height=420)
+    )
+
+    st.altair_chart(zero_rule + beeswarm_points, use_container_width=True)
+
+    st.divider()
+
+    s1, s2 = st.columns(2)
+    with s1:
+        st.markdown("**4. Feature Importance: Proxy vs. Non-Sensitive**")
+        imp_tagged = shap_imp.copy()
+        imp_tagged["Feature Category"] = imp_tagged["Feature"].apply(
+            classify_feature_type
+        )
+        imp_bar = (
+            alt.Chart(imp_tagged)
+            .mark_bar()
+            .encode(
+                x=alt.X(
+                    "Mean |SHAP Value|:Q",
+                    title="Mean |SHAP Value| (Average Influence)",
+                ),
+                y=alt.Y("Feature:N", sort="-x", title=None),
+                color=alt.Color(
+                    "Feature Category:N",
+                    scale=alt.Scale(
+                        domain=[
+                            "Proxy (Indirect Sensitive)",
+                            "Non-Sensitive (Operational)",
+                        ],
+                        range=["#FF7043", "#26A69A"],
+                    ),
+                ),
+                tooltip=[
+                    "Feature:N",
+                    "Feature Category:N",
+                    alt.Tooltip("Mean |SHAP Value|:Q", format=".4f"),
+                ],
+            )
+            .properties(height=340)
+        )
+        st.altair_chart(imp_bar, use_container_width=True)
+
+    with s2:
+        top_features = shap_imp["Feature"].tolist()
+        chosen_feat = st.selectbox(
+            "Inspect Feature Impact vs. SHAP Value:",
+            top_features,
+            index=0,
+        )
+        shap_col = f"shap_{chosen_feat}"
+
+        st.markdown(
+            f"**5. SHAP Dependence: {chosen_feat} by Customer Race**"
+        )
+        st.scatter_chart(
+            shap_df,
+            x=chosen_feat,
+            y=shap_col,
+            color="customer_race",
+        )
